@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>城市污水泵站群控系统</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 2rem; color: #1f2937; }
+    h1 { font-size: 1.4rem; }
+    table { border-collapse: collapse; width: 100%; margin-top: 1rem; }
+    th, td { border: 1px solid #e5e7eb; padding: 0.5rem 0.75rem; text-align: left; }
+    th { background: #f9fafb; }
+    .tag { display: inline-block; padding: 0.1rem 0.5rem; border-radius: 999px; font-size: 0.75rem; }
+    .overflow { background: #fecaca; color: #991b1b; }
+    .running { background: #bbf7d0; color: #14532d; }
+  </style>
+</head>
+<body>
+  <h1>城市污水泵站群控系统</h1>
+  <p>多泵站联动调度、液位控制、泵组轮换与溢流告警管理。</p>
+  <h2>泵站状态</h2>
+  <table id="stations">
+    <thead><tr><th>泵站</th><th>液位</th><th>状态</th><th>泵组</th></tr></thead>
+    <tbody></tbody>
+  </table>
+  <h2>调度表</h2>
+  <table id="dispatch">
+    <thead><tr><th>泵站</th><th>动作</th><th>版本</th></tr></thead>
+    <tbody></tbody>
+  </table>
+  <script>
+    async function refresh() {
+      try {
+        const [stations, dispatch] = await Promise.all([
+          fetch("/api/v1/stations").then(r => r.json()),
+          fetch("/api/v1/dispatch").then(r => r.json())
+        ]);
+        const st = document.querySelector("#stations tbody");
+        st.innerHTML = "";
+        for (const s of stations.stations || []) {
+          const tr = document.createElement("tr");
+          const pumps = (s.pumps || []).map(p => p.id + ":" + p.state).join(", ");
+          const cls = s.overflow ? "tag overflow" : "tag running";
+          tr.innerHTML = "<td>" + s.id + "</td><td>" + s.level.toFixed(2) +
+            "</td><td><span class=\"" + cls + "\">" + (s.overflow ? "溢流" : s.state) +
+            "</span></td><td>" + pumps + "</td>";
+          st.appendChild(tr);
+        }
+        const dt = document.querySelector("#dispatch tbody");
+        dt.innerHTML = "";
+        for (const d of dispatch.entries || []) {
+          const tr = document.createElement("tr");
+          tr.innerHTML = "<td>" + d.station_id + "</td><td>" + d.action + "</td><td>" + d.version + "</td>";
+          dt.appendChild(tr);
+        }
+      } catch (e) {
+        console.error(e);
+      }
+    }
+    refresh();
+    setInterval(refresh, 3000);
+  </script>
+</body>
+</html>
