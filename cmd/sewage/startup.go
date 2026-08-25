@@ -70,10 +70,12 @@ func buildSystem(cfg Config) *System {
 	journal := record.NewJournal(1024)
 	maintenance := pump.NewMaintenance(24 * time.Hour)
 	monitor.SetOnUpdate(func(stationID string, level float64, state model.LevelState) {
-		scheduler.ApplyLevel(stationID, level)
+		// 检测溢流须先于调度规划:溢流标志被写入后,调度才能把该泵站排除,
+		// 避免溢流当拍仍被规划为启停,从而与溢流处理并发冲突。
 		if overflowDetector.Check(stationID, level) {
 			alarms.Raise(stationID, "overflow")
 		}
+		scheduler.ApplyLevel(stationID, level)
 	})
 	system := &System{
 		config:     cfg,

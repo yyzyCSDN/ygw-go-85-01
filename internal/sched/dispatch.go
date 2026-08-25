@@ -24,9 +24,9 @@ func (s *Scheduler) Dispatch() []model.DispatchEntry {
 	s.state = model.SchedPlanning
 	_ = s.transitionLocked(model.SchedDispatching)
 	for stationID, level := range s.cache {
-		if s.overflow[stationID] || s.faults[stationID] {
-			continue
-		}
+		// 溢流/故障泵站交由 decideLocked 统一判为 exclude,而非跳过,
+		// 否则表里会残留上次的 start/stop 旧条目,下游仍会据旧条目启停,
+		// 与溢流处理并发冲突。所有站点走同一决策点,保证一致性。
 		action := s.decideLocked(stationID, level)
 		s.version++
 		s.table[stationID] = model.DispatchEntry{

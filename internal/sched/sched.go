@@ -95,7 +95,8 @@ func (s *Scheduler) decideLocked(stationID string, level float64) string {
 
 func (s *Scheduler) isExcludedLocked(stationID string) bool {
 	faulty := s.faults[stationID]
-	return faulty
+	overflowing := s.overflow[stationID]
+	return faulty || overflowing
 }
 
 func (s *Scheduler) LevelAt(stationID string) float64 {
@@ -127,7 +128,9 @@ func (s *Scheduler) Entry(stationID string) (model.DispatchEntry, bool) {
 }
 
 func (s *Scheduler) SetOverflow(stationID string, overflowing bool) {
+	s.mu.Lock()
 	s.overflow[stationID] = overflowing
+	s.mu.Unlock()
 }
 
 func (s *Scheduler) SetFault(stationID string, faulty bool) {

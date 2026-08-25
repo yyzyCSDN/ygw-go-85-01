@@ -26,7 +26,9 @@ func NewDetector(threshold float64, excluder Excluder) *Detector {
 
 func (d *Detector) Check(stationID string, level float64) bool {
 	overflowing := level >= d.threshold
+	d.mu.Lock()
 	d.overflow[stationID] = overflowing
+	d.mu.Unlock()
 	if d.excluder != nil {
 		d.excluder.SetOverflow(stationID, overflowing)
 	}
@@ -34,6 +36,8 @@ func (d *Detector) Check(stationID string, level float64) bool {
 }
 
 func (d *Detector) IsOverflowing(stationID string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	return d.overflow[stationID]
 }
 
