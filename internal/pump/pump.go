@@ -46,6 +46,8 @@ func (c *Controller) SetStartFailureHandler(fn func(stationID, pumpID string, er
 }
 
 func (c *Controller) PumpPointers() []*model.Pump {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	out := make([]*model.Pump, 0, len(c.pumps))
 	for _, pump := range c.pumps {
 		out = append(out, pump)
@@ -79,13 +81,18 @@ func (c *Controller) revertToIdleLocked(pumpID string) {
 }
 
 func (c *Controller) markRunningLocked(pumpID string, now func() time.Time) {
-	if current, present := c.pumps[pumpID]; present {
+	// Only complete a start that is still pending. A concurrent stop may have
+	// moved the pump out of PumpStarting while we waited for confirmation; in
+	// that case the stop wins and we must not clobber it back to PumpRunning.
+	if current, present := c.pumps[pumpID]; present && current.State == model.PumpStarting {
 		current.State = model.PumpRunning
 		current.StartedAt = now().UTC()
 	}
 }
 
 func (c *Controller) Get(pumpID string) (*model.Pump, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	pump, ok := c.pumps[pumpID]
 	if !ok {
 		return nil, model.ErrPumpNotFound
@@ -95,6 +102,8 @@ func (c *Controller) Get(pumpID string) (*model.Pump, error) {
 }
 
 func (c *Controller) State(pumpID string) model.PumpState {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	pump, ok := c.pumps[pumpID]
 	if !ok {
 		return model.PumpIdle
@@ -103,6 +112,8 @@ func (c *Controller) State(pumpID string) model.PumpState {
 }
 
 func (c *Controller) Pumps() []model.Pump {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	out := make([]model.Pump, 0, len(c.pumps))
 	for _, pump := range c.pumps {
 		out = append(out, *pump)
@@ -111,6 +122,12 @@ func (c *Controller) Pumps() []model.Pump {
 }
 
 func (c *Controller) Start(pumpID string) error {
+	// Hold the controller lock across the whole start so that rotation and
+	// start/stop cannot interleave on the same station: only one action mutates
+	// pump state at a time. startFn and onStartFailure are invoked under this
+	// lock and therefore must not re-enter the controller.
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	pump, ok := c.pumps[pumpID]
 	if !ok {
 		return model.ErrPumpNotFound
@@ -185,12 +202,17 @@ func (c *Controller) StartBatchContext(ctx context.Context, pumpIDs []string) er
 }
 
 func (c *Controller) startWithContext(ctx context.Context, pumpID string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	pump, ok := c.pumps[pumpID]
 	if !ok {
 		return model.ErrPumpNotFound
 	}
 	if pump.State == model.PumpRunning {
 		return nil
+	}
+	if !model.CanPumpTransition(pump.State, model.PumpStarting) {
+		return model.ErrInvalidTransition
 	}
 	pump.State = model.PumpStarting
 	confirmSource := c.confirmSource
@@ -209,6 +231,8 @@ func (c *Controller) startWithContext(ctx context.Context, pumpID string) error 
 }
 
 func (c *Controller) Stop(pumpID string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	pump, ok := c.pumps[pumpID]
 	if !ok {
 		return model.ErrPumpNotFound

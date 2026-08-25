@@ -41,6 +41,8 @@ func NewRotator(stationID string, controller *pump.Controller) *Rotator {
 }
 
 func (r *Rotator) Primary() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if len(r.order) == 0 {
 		return ""
 	}
@@ -48,6 +50,12 @@ func (r *Rotator) Primary() string {
 }
 
 func (r *Rotator) Rotate() (string, error) {
+	// Serialize rotations against each other and against concurrent start/stop
+	// on the same station. The controller lock already makes stop-old +
+	// start-next individually atomic; this rotator lock makes the *pair*
+	// atomic and keeps r.primary/r.duty consistent across concurrent rotates.
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if len(r.order) == 0 {
 		return "", model.ErrPumpNotFound
 	}
@@ -69,6 +77,8 @@ func (r *Rotator) Rotate() (string, error) {
 }
 
 func (r *Rotator) Duty() map[string]bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	out := make(map[string]bool, len(r.duty))
 	for id, on := range r.duty {
 		out[id] = on
@@ -77,6 +87,8 @@ func (r *Rotator) Duty() map[string]bool {
 }
 
 func (r *Rotator) SwitchTo(newPrimary string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	old := r.order[r.primary]
 
 	if err := stopPumpSafely(r.controller, old); err != nil {
