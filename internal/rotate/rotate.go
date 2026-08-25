@@ -118,7 +118,12 @@ func (r *Rotator) NextOrder() []string {
 	if len(r.order) == 0 {
 		return nil
 	}
-	out := r.order[r.primary:]
+	// Return an independent copy. r.order[primary:] aliases the internal
+	// backing array, so handing it (or an append onto it) back to the caller
+	// would let an in-place edit of the pending order corrupt r.order and
+	// collapse adjacent rotation steps onto the same pump.
+	out := make([]string, 0, len(r.order))
+	out = append(out, r.order[r.primary:]...)
 	out = append(out, r.order[:r.primary]...)
 	return out
 }
@@ -140,4 +145,3 @@ func (r *Rotator) MostWorn() string {
 	}
 	return r.wear.MostWorn(r.order)
 }
-
