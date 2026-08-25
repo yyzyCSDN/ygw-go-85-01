@@ -216,13 +216,25 @@ func (c *Controller) startWithContext(ctx context.Context, pumpID string) error 
 	timeout := c.confirmTimeout
 	c.mu.Unlock()
 
-	childCtx, cancel := context.WithTimeout(context.Background(), timeout)
+	// Derive the wait context from the caller's ctx so that an external
+	// cancellation propagates into awaitConfirmContext. Using context.Background
+	// here would detach the wait from the caller: canceling the start task would
+	// not reach the wait, leaving the pump stuck in PumpStarting until the
+	// timeout fires and preventing reset/retry.
+	childCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	confirmed, timedOut := awaitConfirmContext(childCtx, confirmSource, pumpID)
 	if timedOut || !confirmed {
 		c.mu.Lock()
 		c.revertToIdleLocked(pumpID)
 		c.mu.Unlock()
+		// Distinguish an external cancellation from a genuine confirmation
+		// timeout: reverting to idle lets the caller retry in both cases, but
+		// reporting context.Canceled makes it clear the start was abandoned,
+		// not that confirmation actually timed out.
+		if ctx.Err() == context.Canceled {
+			return context.Canceled
+		}
 		return model.ErrLevelTimeout
 	}
 
