@@ -173,16 +173,82 @@ func (c *Controller) Start(pumpID string) error {
 	return nil
 }
 
+// StartBatch starts every pump in pumpIDs. If any pump fails to start, the
+// already-started pumps are rolled back to a stopped state so the group is
+// never left half-started. Because rolled-back pumps land in a startable
+// state (PumpStopped/PumpIdle), the whole batch can be retried by calling
+// StartBatch again.
 func (c *Controller) StartBatch(pumpIDs []string) error {
+	return c.startBatch(pumpIDs, 0)
+}
+
+// StartBatchRetry behaves like StartBatch but retries the whole batch up to
+// maxRetries times when a start fails. Each attempt rolls back any started
+// pumps before retrying, so no half-started state survives between attempts.
+func (c *Controller) StartBatchRetry(pumpIDs []string, maxRetries int) error {
+	return c.startBatch(pumpIDs, maxRetries)
+}
+
+func (c *Controller) startBatch(pumpIDs []string, maxRetries int) error {
+	var lastErr error
+	for attempt := 0; attempt <= maxRetries; attempt++ {
+		lastErr = c.startBatchOnce(pumpIDs)
+		if lastErr == nil {
+			return nil
+		}
+	}
+	return lastErr
+}
+
+// startBatchOnce performs a single best-effort batch start. As soon as one
+// pump fails, the pumps started earlier in this attempt are rolled back so
+// the batch is atomic: either all run or none does.
+func (c *Controller) startBatchOnce(pumpIDs []string) error {
+	started := make([]string, 0, len(pumpIDs))
 	for _, pumpID := range pumpIDs {
 		if err := c.Start(pumpID); err != nil {
+			failed := rollbackStarted(c, started)
+			if len(failed) > 0 {
+				return fmt.Errorf("start batch failed and rollback incomplete: %v", failed)
+			}
 			return err
 		}
+		started = append(started, pumpID)
 	}
 	return nil
 }
 
+// StartBatchContext starts the batch while respecting ctx. If any pump fails,
+// already-started pumps are rolled back so the batch is never left
+// half-started. A canceled context is treated as a failure and also rolls back.
 func (c *Controller) StartBatchContext(ctx context.Context, pumpIDs []string) error {
+	return c.startBatchContext(ctx, pumpIDs, 0)
+}
+
+// StartBatchContextRetry behaves like StartBatchContext but retries the whole
+// batch up to maxRetries times when a start fails (a canceled context is not
+// retried). Each attempt rolls back before retrying.
+func (c *Controller) StartBatchContextRetry(ctx context.Context, pumpIDs []string, maxRetries int) error {
+	return c.startBatchContext(ctx, pumpIDs, maxRetries)
+}
+
+func (c *Controller) startBatchContext(ctx context.Context, pumpIDs []string, maxRetries int) error {
+	var lastErr error
+	for attempt := 0; attempt <= maxRetries; attempt++ {
+		lastErr = c.startBatchContextOnce(ctx, pumpIDs)
+		if lastErr == nil {
+			return nil
+		}
+		// A canceled context must not be retried: there is no point spinning
+		// when the caller has asked to stop.
+		if ctx.Err() != nil {
+			return lastErr
+		}
+	}
+	return lastErr
+}
+
+func (c *Controller) startBatchContextOnce(ctx context.Context, pumpIDs []string) error {
 	started := make([]string, 0, len(pumpIDs))
 	for _, pumpID := range pumpIDs {
 		if err := c.startWithContext(ctx, pumpID); err != nil {
